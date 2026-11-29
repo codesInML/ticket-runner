@@ -152,7 +152,9 @@ must not be XL or likely touch more than 8 files, and must list every dependency
 `## Blocked by` (or a native link). The plan check refuses otherwise, on --dry-run too;
 --skip-plan-check overrides. --backend and --workflow (or BACKEND and WORKFLOW) are required on an
 epic's first run and saved with its state, so later runs need neither. Switching either is
-refused while any ticket is part-way through. An epic saved on the removed claude-api backend
+refused while any ticket is part-way through, unless --switch-backend moves those tickets to the new
+backend (for example when one account runs out): their commits stay, but their sessions start fresh.
+An epic saved on the removed claude-api backend
 continues only with --backend named: its old sessions cannot resume, so they start fresh.
 
 Branches: --branch names the epic branch on an epic's first run and is saved with it. A branch that
@@ -225,6 +227,9 @@ Env: BACKEND, COMMANDCODE_BIN, CLAUDE_BIN, CODEX_BIN, CODEX_HOME, WORKFLOW, IMPL
                    help="agent CLI and account of every session in the run: commandcode, claude (Claude Code on "
                    "your subscription) or codex (ChatGPT subscription); required on an epic's first run, then saved "
                    "with it")
+    p.add_argument("--switch-backend", action="store_true",
+                   help="move an epic to --backend even while tickets are part-way through; their saved sessions "
+                   "cannot be resumed by the new CLI, so those tickets start fresh sessions in their worktrees")
     p.add_argument("--model", default=os.getenv("IMPL_MODEL"),
                    help="implementation model (default flash; sonnet on claude)")
     p.add_argument("--effort", default=os.getenv("IMPL_EFFORT"),
@@ -516,10 +521,17 @@ def run_checkout(a, root, folder):
                 ("backend", data.get("_meta", {}).get("backend") or ("commandcode" if data.get("_meta") else None),
                  a.backend)]
     for kind, was, now in switches:
-        if was and was != now and busy and was != REMOVED_BACKEND:
-            raise RuntimeError(f"#{a.parent} runs the {was} {kind} and {' '.join(f'#{n}' for n in busy)} "
-                               f"{'is' if len(busy) == 1 else 'are'} part-way through; finish them with "
-                               f"--{kind} {was}, or reset them, before switching to {now}")
+        if not (was and was != now and busy) or was == REMOVED_BACKEND:
+            continue
+        if kind == "backend" and getattr(a, "switch_backend", False):
+            # run_agent drops a session saved by another CLI, so these tickets restart in their worktrees.
+            say(f"Switching #{a.parent} from {was} to {now}: {' '.join(f'#{n}' for n in busy)} start fresh "
+                f"{now} sessions", YELLOW)
+            continue
+        hint = f" (or pass --switch-backend to move them to {now} with fresh sessions)" if kind == "backend" else ""
+        raise RuntimeError(f"#{a.parent} runs the {was} {kind} and {' '.join(f'#{n}' for n in busy)} "
+                           f"{'is' if len(busy) == 1 else 'are'} part-way through; finish them with "
+                           f"--{kind} {was}, or reset them, before switching to {now}{hint}")
     saved_backend = data.get("_meta", {}).get("backend")
     if saved_backend and saved_backend != a.backend and not a.backend_named:
         # Reached only if another run saved a different backend after this one read it, before the lock.

@@ -208,6 +208,10 @@ modules do not import the workflow classes.
 
 ## Tests
 
+To move an epic to another backend while tickets are part-way through (for example when one account's
+tokens run out), pass the new `--backend` with `--switch-backend` and `--resume`. Those tickets keep their
+worktrees and commits but start fresh sessions, since one CLI cannot resume another's.
+
 Run `python3 -m unittest discover -s tests -q`. The integration suite uses
 temporary git repositories and fake GitHub, CommandCode, Claude Code and Codex executables. Runtime
 verification tests also start a temporary server on localhost.

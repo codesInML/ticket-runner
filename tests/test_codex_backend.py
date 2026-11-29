@@ -244,6 +244,18 @@ class CodexBackendTests(base.RunnerTests):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('Backend: codex', result.stdout)
 
+    def test_switch_backend_moves_part_way_tickets_to_fresh_sessions(self):
+        self.assertEqual(self.run_script('--no-epic-review', mode='human').returncode, 1)
+        result = self.run_codex('--resume', '--no-epic-review')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('pass --switch-backend', result.stderr)
+        result = self.run_codex('--resume', '--switch-backend', '--only', '209', '--no-epic-review')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Switching #207 from commandcode to codex', result.stdout + result.stderr)
+        self.assertEqual(self.state()['_meta']['backend'], 'codex')
+        self.assertEqual(self.state()['209']['backend'], 'codex')
+        self.assertEqual(self.state()['209']['status'], 'done')
+
     def test_verifier_gets_browser_override_and_default_model(self):
         self.configure(serve='python3 -c ' + __import__('shlex').quote(base.SERVE),
                        serveEnv='verify.env', ready=base.READY, browser=True, gate=['true'])
