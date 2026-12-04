@@ -79,7 +79,7 @@ spec leave open, a contradiction between the ticket and the code or another tick
 governed parameter or public contract the ticket does not mention. Name the decision and the options.
 Tooling, devices, test data, flaky checks and an earlier session's confusion are yours to resolve.
 Do not push, open PRs, change branches, rebase, merge, or add co-author trailers. Do not modify the
-runner, {self.hands_off}, agent configuration, hooks, or anything under {self.folder}.
+runner, {self.hands_off}, agent configuration, git or agent-tool hooks (.git/hooks, .husky/, hook settings; app source under hooks/ is fair game), or anything under {self.folder}.
 {self.agent_rule()}End with exactly one line: STATUS=COMPLETE, STATUS=NEEDS_HUMAN, or STATUS=BLOCKED.
 """
 

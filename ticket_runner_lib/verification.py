@@ -295,7 +295,7 @@ on branch {branch}. Each verify command ran in its own process from the worktree
 Follow {self.skill_file('debugging-and-error-recovery')}: reproduce each failure, localize it, fix the root
 cause, then guard it with a regression test. Re-run the failing commands, then the gate `{self.gate_cmd}`.
 Commit onto {branch} referencing #{self.a.parent}. Do not push, rebase, merge, change branches, or add
-co-author trailers. Do not modify the runner, {self.hands_off}, agent configuration, hooks, or anything
+co-author trailers. Do not modify the runner, {self.hands_off}, agent configuration, git or agent-tool hooks (.git/hooks, .husky/, hook settings; app source under hooks/ is fair game), or anything
 under {self.folder}. When the fix needs a human decision (the check itself is wrong, or fixing it changes
 what a ticket asked for), commit buildable work, explain, and end with STATUS=NEEDS_HUMAN.
 End with exactly one line: STATUS=COMPLETE, STATUS=NEEDS_HUMAN, or STATUS=BLOCKED.

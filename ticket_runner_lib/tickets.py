@@ -93,7 +93,7 @@ Commit buildable work onto the current branch {branch}, referencing #{n}. A tick
 criteria need no repository change (tracker-only work, or work already on the epic branch) makes no
 commit and still ends STATUS=COMPLETE.
 Do not push, open PRs, change branches, rebase, merge, or add co-author trailers. Do not modify the
-runner, {self.hands_off}, agent configuration, hooks, or anything under {self.folder}. Existing partial
+runner, {self.hands_off}, agent configuration, git or agent-tool hooks (.git/hooks, .husky/, hook settings; app source under hooks/ is fair game), or anything under {self.folder}. Existing partial
 edits/commits from this ticket are yours to finish when resuming. Pre-ticket commit: {base}.
 If an acceptance criterion requires a human decision, commit all buildable work and report it.
 End with exactly one line: STATUS=COMPLETE, STATUS=NEEDS_HUMAN, or STATUS=BLOCKED.

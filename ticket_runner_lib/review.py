@@ -96,7 +96,7 @@ and REJECTED findings are not this ticket's to act on. Follow {self.skill_file('
 for each fix that changes behavior. If you disagree with a finding, say why in your final report; the same
 reviewer re-reviews once. Run typechecking, the focused tests, and the full suite once, then commit onto
 {branch} referencing #{n}. Do not push, rebase, merge, change branches, or add co-author trailers. Do not
-modify the runner, {self.hands_off}, agent configuration, hooks, or anything under {self.folder}.
+modify the runner, {self.hands_off}, agent configuration, git or agent-tool hooks (.git/hooks, .husky/, hook settings; app source under hooks/ is fair game), or anything under {self.folder}.
 End with exactly one line: STATUS=COMPLETE, STATUS=NEEDS_HUMAN, or STATUS=BLOCKED.
 """
         if answered:
