@@ -73,6 +73,36 @@ class ReviewInputTests(unittest.TestCase):
             with self.subTest(report=report):
                 self.assertIsNotNone(review_rows(report, ('CONFIRMED',))[1])
 
+    def test_parser_keeps_indented_sub_bullets_as_evidence(self):
+        report = ('- O1 FIXED — `a.ts` now sends the header.\n'
+                  '  - Inside a request, `withRequestId` adds the header.\n'
+                  '  * Tests pass: 401 unit tests.\n'
+                  '- O2 FIXED — `package.json` adds a watch script.\n'
+                  '  1. Ran both processes at once.')
+        entries, problem = review_rows(report, ('NOT FIXED', 'FIXED'))
+        self.assertIsNone(problem)
+        self.assertEqual([('O1', 'FIXED'), ('O2', 'FIXED')], [(i, v) for i, v, _ in entries])
+        self.assertIn('withRequestId', entries[0][2])
+        self.assertIn('401 unit tests', entries[0][2])
+        self.assertIn('Ran both processes', entries[1][2])
+        for line in ('  - O3 FIXD — typo', '  - `O3` broken', '  O3: broken'):
+            with self.subTest(line=line):
+                self.assertIsNotNone(review_rows(report + '\n' + line, ('NOT FIXED', 'FIXED'))[1])
+
+    def test_parser_accepts_a_bold_verdict_closed_by_a_period_or_colon(self):
+        report = ('- **O1 FIXED.** `a.ts` now skips a `#` cell.\n'
+                  '  - The probe prints `entries 0`.\n'
+                  '- **O2 NOT FIXED:** `b.ts` still reads the in-memory lender.\n'
+                  '- O3 FIXED. `c.json` adds the prefill block.')
+        entries, problem = review_rows(report, ('NOT FIXED', 'FIXED'))
+        self.assertIsNone(problem)
+        self.assertEqual([('O1', 'FIXED'), ('O2', 'NOT FIXED'), ('O3', 'FIXED')],
+                         [(i, v) for i, v, _ in entries])
+        self.assertTrue(entries[0][2].startswith('`a.ts`'))
+        self.assertIn('entries 0', entries[0][2])
+        self.assertTrue(entries[1][2].startswith('`b.ts`'))
+        self.assertIsNotNone(review_rows('- **O1 FIXEDX.** `a.ts`', ('NOT FIXED', 'FIXED'))[1])
+
     def test_parser_accepts_a_verdict_qualified_after_a_comma_or_semicolon(self):
         for report in ('- D3 CONFIRMED, with one detail corrected — `a.ts:26` consumes it',
                        '- D3 CONFIRMED; in part — `a.ts:26` consumes it'):
@@ -90,6 +120,12 @@ class ReviewInputTests(unittest.TestCase):
         self.assertIsNone(problem)
         self.assertEqual([('D1', 'DEFERRED')], [(i, c) for i, c, _ in entries])
         self.assertNotIn('Per instructions', entries[0][2])
+        summary = ('O1–O3, the three blocking findings, all still hold, so the verdict stays FIX-FIRST.\n\n'
+                   '- O1 CONFIRMED — `a.ts:25` still reads `#` as on time\n'
+                   '- O2 WITHDRAWN — `b.ts:9` is required, so NaN cannot reach it')
+        entries, problem = review_rows(summary, ('CONFIRMED', 'WITHDRAWN'))
+        self.assertIsNone(problem)
+        self.assertEqual([('O1', 'CONFIRMED'), ('O2', 'WITHDRAWN')], [(i, v) for i, v, _ in entries])
         for line in ('- D2 BLOKING a.ts:2 — typo', 'D2: a.ts:2 is broken', '1. a.ts:2 is broken',
                      '**D2** BLOKING a.ts:2 — typo', '- a.ts:2 is broken', '* a.ts:2 is broken',
                      '> - a.ts:2 is broken', '`D2` BLOKING a.ts:2'):

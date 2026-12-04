@@ -37,7 +37,7 @@ def nested_sections(body, name):
 def rows(body, verbs):
     """`- D1 VERB rest` lines: (ID, verb, rest) for every line whose verb is one of `verbs`."""
     pattern = (r"^[\s>*_|-]*(?:\d+[.)]\s*)?\**([A-Z]\d+)\**[\s:.)\]-]+\**(" + "|".join(verbs) +
-               r")\b\**(?:[\s,;:—–-]+(.*))?$")
+               r")\b[.:]?\**(?:[\s,;:—–-]+(.*))?$")  # [.:]? lets bold close after "FIXED." or "FIXED:"
     return [(m[1], m[2], (m[3] or "").strip()) for m in re.finditer(pattern, body or "", re.M)]
 
 
@@ -63,10 +63,15 @@ def review_rows(body, verbs):
         if matches:
             entry = list(matches[0])
             parsed.append(entry)
-        elif entry and re.match(r"^ {2,}\S", line) and not re.match(r"^\s*[-*+]\s", line):
+        elif entry and re.match(r"^ {2,}\S", line) and not re.match(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?[*_`]*[A-Z]\d+\b", line):
+            # Indented lines under an entry are its evidence, sub-bullets included; one that opens with an ID
+            # is a malformed finding and falls through to be rejected.
             entry[2] += "\n" + line.strip()
-        elif re.match(r"^\S", line) and not re.match(r"^(?:[>|]\s*)*(?:[-*+]\s|\d+[.)]\s|[*_`]*[A-Z]\d+\b)", line):
-            entry = None  # Closing prose, not an entry: nothing after it is evidence.
+        elif re.match(r"^\S", line) and not re.match(
+                r"^(?:[>|]\s*)*(?:[-*+]\s|\d+[.)]\s|[*_`]*[A-Z]\d+\b(?!\s*[–—-]\s*[A-Z]?\d+\b))", line):
+            # Prose, not an entry: nothing after it is evidence. A line opening on an ID range ("O1–O3, the
+            # three blocking findings, hold") is a summary; the per-ID answer check still catches omissions.
+            entry = None
         else:
             return [], "unparsed report entry: " + line.strip()
     if any(empty(evidence) or not evidence.strip(" \t—–-:*_`") for _, _, evidence in parsed):
