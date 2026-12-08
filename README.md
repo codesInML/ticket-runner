@@ -71,7 +71,7 @@ it is being removed. A label that exists keeps its own colour and description.
 A ticket is stuck when its implementer ends NEEDS_HUMAN, BLOCKED or without a STATUS line, when its fix
 round does, or when its ticket review still blocks after the fix round. Before it goes to a person, the
 runner hands it once per kind (implement, review) to the escalation model (`--escalate-model`, env
-`ESCALATE_MODEL`, default `sol` @ medium on codex and `sonnet` @ medium on claude, `off` on commandcode). That
+`ESCALATE_MODEL`, default `terra` (`gpt-6.1-terra`) @ high on codex and `sonnet` @ medium on claude, `off` on commandcode). That
 session runs in a fresh thread in the ticket's worktree with the earlier reports. It is told to fix the
 problem, run the checks itself, and stop only for a decision that belongs to a person. A review escalation
 is followed by one more review round with the same reviewer; a ticket still blocking after that needs a
@@ -87,13 +87,15 @@ under `## VERIFICATION`. Set `appVerification` in `.agents/ticket-runner.json` t
 the app (devices, scripts, test data) and every working prompt, and the verifier, points at it. The doc is
 protected like the config, and ticket worktrees see it only if it is committed or listed in `linkFiles`.
 `bin/ticket-runner` is the only command. `--backend` and `--workflow` (or `BACKEND` and `WORKFLOW`)
-choose the agent CLI and skill set, are required on an epic's first run, and are saved with the epic,
-so later runs need neither. The command uses the `ticket_runner.py` entry point and requires the
+choose the agent CLI and skill set and are saved with the epic, so later runs need neither. `--workflow` is
+required on an epic's first run; `--backend` defaults to `codex` there (the dry run and the run's first line say
+`Backend: codex (default)`). An epic saved before backends were keeps running on `commandcode`. The command uses the `ticket_runner.py` entry point and requires the
 adjacent `ticket_runner_lib` package.
 
 ## Backends
 
-A backend is the agent CLI and account of every session in a run (`--backend`, env `BACKEND`):
+A run's backend (`--backend`, env `BACKEND`, default `codex`) is its own agent CLI and account, and sets its
+default models. A stage whose model belongs to another CLI runs there instead (see Model routing below):
 
 - `commandcode`: the `command-code` CLI (`COMMANDCODE_BIN`) and its models. Ticket reviews alternate
   over `minimax` (`minimax/minimax-m3.1-flash`) and `glm`, and `minimax` runs the verifier. Luna is
@@ -103,11 +105,23 @@ A backend is the agent CLI and account of every session in a run (`--backend`, e
   subscription. See `docs/adr/0004-*` for why.
 - `codex`: the Codex CLI (`CODEX_BIN`, default `codex`) billed to the operator's ChatGPT subscription.
 
+### Model routing
+
+Each session runs on the CLI its model belongs to: a `claude-*` model (or `sonnet`, `opus`, `haiku`) on Claude
+Code, a `gpt-*` model (or `luna`, `sol`, `terra`) on Codex, anything else on the run's own backend. CommandCode
+keeps the Claude model it offers itself (`claude`, `claude-sonnet-5-5`). Aliases resolve in the run's own table
+first, then Claude's, then Codex's, so `--epic-review-model opus,sol` works on a claude run. Preflight checks the
+CLI and login of every backend a stage uses, the protected paths are the union of those backends' (so a codex run
+with Claude reviewers also protects `CLAUDE.md`, `CLAUDE.local.md` and `.claude/`), and each session record names
+the backend that ran it. The dry run marks a stage that runs off the run's backend (`on Claude Code`). See
+`docs/adr/0006-*`.
+
 ### Codex on a ChatGPT subscription
 
 Run `codex login` first. Preflight, including `--dry-run`, refuses unless the operator's
 `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) reports `auth_mode: "chatgpt"`, the binary exists,
-and every stage names a `gpt-*` model. No API key is used. Before spawning children the runner removes
+and every stage left on Codex names a `gpt-*` model. No API key is used. The default reviewers run on Claude
+Code, so a default codex run also needs `claude auth login` (below). Before spawning children the runner removes
 inherited `OPENAI_*` and `CODEX_*` variables; only sessions receive the runner-owned `CODEX_HOME` at
 `<project root>/.scratch/codex-home`. Gates, installs and GitHub commands receive none of them.
 
@@ -120,16 +134,19 @@ remain there for `--resume`. Browser verification receives Chrome DevTools confi
 | Stage | Default model | Effort |
 | --- | --- | --- |
 | Implement, fix, integration repair, verify repair | `gpt-6-luna` | high |
-| Ticket review (osmani) | `gpt-6-luna` | high |
-| Epic review, repair review | `gpt-6.1-sol` | high |
+| Ticket review (osmani) | `claude-haiku-5-5` (Claude Code) | high |
+| Epic review, verify repair review | `claude-sonnet-5-5` (Claude Code) + `gpt-6.2-sol` | high |
 | Verify | `gpt-6-luna` | high |
 | Launch plan | `gpt-6-luna` | low |
-| Escalate (a stuck ticket) | `gpt-6.1-sol` | medium |
+| Escalate (a stuck ticket) | `gpt-6.1-terra` | high |
 
-Aliases `luna` and `sol`, or full `gpt-*` IDs, work for every stage; flags and environment variables
-override defaults. Luna accepts low/medium/high/xhigh/max; Sol also accepts ultra. The epic review has
-one reviewer that re-checks its own findings. The default ticket review intentionally shares the
-implementer's model in a fresh session; the yellow warning keeps those shared blind spots visible.
+Aliases `luna` (`gpt-6-luna`), `sol` (`gpt-6.2-sol`) and `terra` (`gpt-6.1-terra`), the Claude aliases, or
+full `gpt-*` and `claude-*` IDs work for every stage; flags and environment variables override defaults.
+`gpt-6.1-sol` remains available by its full ID. Luna accepts low/medium/high/xhigh/max; Sol and Terra also
+accept ultra. Sonnet and Sol cross-examine each other's epic review findings; Sol, the last reviewer, takes
+the epic review's own repair round. A verify repair is reviewed by both, Sonnet first: each must pass it, and
+the first FAIL stops the rest and needs a person. Ticket review on Haiku gives Luna's work a second model
+family; naming `luna` there brings back the yellow shared-blind-spot warning.
 
 The runner counts completed tool items and terminates the process group at the stage's turn cap.
 The resulting `turn-cap` is retryable: `--resume` continues the same thread with a fresh count.

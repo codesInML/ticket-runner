@@ -120,13 +120,29 @@ class CodexArguments(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), patch('sys.argv', ['ticket-runner', '207', '--backend', 'codex']):
             a = parse_args()
         self.assertEqual((a.model, a.effort), ('gpt-6-luna', 'high'))
-        self.assertEqual(a.ticket_review_models, ['gpt-6-luna'])
-        self.assertEqual(a.epic_review_models, ['gpt-6.1-sol'])
+        self.assertEqual((a.ticket_review_models, a.ticket_review_effort), (['claude-haiku-5-5'], 'high'))
+        self.assertEqual((a.epic_review_models, a.epic_review_effort), (['claude-sonnet-5-5', 'gpt-6.2-sol'], 'high'))
         self.assertEqual((a.verify_model, a.verify_effort), ('gpt-6-luna', 'high'))
         self.assertEqual((a.launch_plan_model, a.launch_plan_effort), ('gpt-6-luna', 'low'))
+        self.assertEqual((a.escalate_model, a.escalate_effort), ('gpt-6.1-terra', 'high'))
+        self.assertEqual(a.backends, ['claude', 'codex'])
+        for alias, full in (('sol', 'gpt-6.2-sol'), ('terra', 'gpt-6.1-terra'), ('gpt-6.1-sol', 'gpt-6.1-sol')):
+            with patch.dict(os.environ, {}, clear=True), patch('sys.argv', [
+                    'ticket-runner', '207', '--backend', 'codex', '--model', alias, '--effort', 'ultra']):
+                self.assertEqual(parse_args().model, full)
+
+    def test_models_route_to_their_own_cli_in_any_run(self):
+        from ticket_runner_lib.settings import model_backend
+        self.assertEqual(model_backend('claude-haiku-5-5', 'codex'), 'claude')
+        self.assertEqual(model_backend('gpt-6.2-sol', 'claude'), 'codex')
+        self.assertEqual(model_backend('gpt-6-luna', 'codex'), 'codex')
+        self.assertEqual(model_backend('claude-sonnet-5-5', 'commandcode'), 'commandcode')  # CommandCode's own Claude
+        self.assertEqual(model_backend('claude-opus-5-5', 'commandcode'), 'claude')
+        self.assertEqual(model_backend('z-ai/glm-5.3-flash', 'commandcode'), 'commandcode')
         with patch.dict(os.environ, {}, clear=True), patch('sys.argv', [
-                'ticket-runner', '207', '--backend', 'codex', '--model', 'sol', '--effort', 'ultra']):
-            self.assertEqual(parse_args().model, 'gpt-6.1-sol')
+                'ticket-runner', '207', '--backend', 'claude', '--epic-review-model', 'opus,sol']):
+            a = parse_args()
+        self.assertEqual((a.epic_review_models, a.backends), (['claude-opus-5-5', 'gpt-6.2-sol'], ['claude', 'codex']))
 
 
 class SubscriptionLedgerTests(unittest.TestCase):

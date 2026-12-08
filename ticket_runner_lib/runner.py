@@ -19,7 +19,7 @@ from .prompts import Prompts
 from .review import Reviews
 from .scheduling import Scheduling
 from .settings import (BOLD, CLAUDE_PROTECTED, CODEX_HOME_DIR, CODEX_PROTECTED, CONFIG,
-                       Fatal, GREEN, TICKET_COLORS, YELLOW)
+                       Fatal, GREEN, TICKET_COLORS, YELLOW, model_backend)
 from .shipping import Shipping
 from .sync import GitHubSync
 from .text import section
@@ -43,12 +43,16 @@ class Runner(
         self.worktrees = root / ".scratch" / "worktrees"
         # The epic branch lives in its own worktree, so the folder the operator ran this from is never touched.
         self.tree = tree_path(root, a.parent) if tree_path(root, a.parent).is_dir() else root
-        self.claude = getattr(a, "backend", "commandcode") == "claude"
+        # The run's own backend, and every other one a stage's model runs on (docs/adr/0006-*).
+        own = getattr(a, "backend", "commandcode")
         factories = {"commandcode": CommandCode, "claude": ClaudeCode,
                      "codex": lambda: Codex(root / CODEX_HOME_DIR, a.codex_auth, a.codex_binary)}
-        self.backend = factories[getattr(a, "backend", "commandcode")]()
-        if hasattr(self.backend, "prepare"):
-            self.backend.prepare(skills_dir)
+        self.backends = {name: factories[name]() for name in dict.fromkeys([own, *getattr(a, "backends", ())])}
+        for backend in self.backends.values():
+            if hasattr(backend, "prepare"):
+                backend.prepare(skills_dir)
+        self.backend = self.backends[own]
+        self.claude, self.codex = "claude" in self.backends, "codex" in self.backends
         self.binary = self.backend.binary
         self.spent = False
         self.gate_cmd = os.getenv("GATE_CMDS") or " && ".join(cfg["gate"]) or "true"
@@ -65,7 +69,7 @@ class Runner(
         project = ["AGENTS.md", CONFIG, *cfg["linkFiles"], *([cfg["serveEnv"]] if cfg["serveEnv"] else []),
                    *([cfg["appVerification"]] if cfg["appVerification"] else []),
                    *(CLAUDE_PROTECTED if self.claude else ()),
-                   *(CODEX_PROTECTED if self.backend.name == "codex" else ())]
+                   *(CODEX_PROTECTED if self.codex else ())]
         project = list(dict.fromkeys(project))
         # Under .claude/ only tracked files are watched: it may hold untracked worktrees and local settings
         # that the operator's own sessions keep changing while the runner works.
@@ -80,15 +84,18 @@ class Runner(
         protected = [*own, *(self.tree / f for f in single_files(project)),
                      *(self.tree / f for f in claude_dir if f), *(root / f for f in single_files(local))]
         # A protected file that is missing now must stay missing: an agent creating one counts as changing it.
-        self.instruction_paths = self.claude_instructions() if self.claude else set()
-        if self.backend.name == "codex":
-            self.instruction_paths = self.codex_instructions()
+        self.instruction_paths = (self.claude_instructions() if self.claude else set()) | \
+            (self.codex_instructions() if self.codex else set())
         self.snapshots = {p: p.read_bytes() if p.exists() else None for p in [*protected, *self.instruction_paths]}
         self.protected = list(dict.fromkeys([*project, *(str(p.relative_to(root)) for p in own
                                                        if p.is_relative_to(root))]))
         self.hands_off = ", ".join(self.protected)
         notes = (self.tree / "AGENTS.md").read_text(errors="replace") if (self.tree / "AGENTS.md").exists() else ""
         self.notes = section(notes, "Ticket Runner") is not None
+
+    def backend_for(self, model):
+        """The adapter whose CLI runs this model."""
+        return self.backends.get(model_backend(model, self.backend.name), self.backend)
 
     def persist(self):
         with self.state:
@@ -140,7 +147,7 @@ class Runner(
         changed = [p for p, contents in self.snapshots.items() if (p.read_bytes() if p.exists() else None) != contents]
         if self.claude:
             changed.extend(sorted(self.claude_instructions() - self.instruction_paths))
-        if self.backend.name == "codex":
+        if self.codex:
             changed.extend(sorted(self.codex_instructions() - self.instruction_paths))
         if changed:
             raise Fatal(f"Agent modified {', '.join(map(str, changed))}; inspect and restore before resuming")

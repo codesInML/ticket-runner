@@ -1,5 +1,7 @@
 # The claude backend runs on the operator's subscription and normal config
 
+> Amended by ADR-0006: a stage whose model is a `gpt-*` model runs on Codex, even on a claude run.
+
 A run on `--backend claude` uses Claude Code on the operator's own claude.ai login for every session, and the
 `claude-api` backend and its company key are gone. This reverses ADR-0002's "never a personal subscription":
 the operator now chooses their own subscription deliberately, as ADR-0003 did for Codex. Sessions run on the

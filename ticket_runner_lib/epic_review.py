@@ -30,7 +30,7 @@ ENDS = {"review": (r"VERDICT=(SHIP|FIX-FIRST)", "VERDICT=SHIP when nothing is BL
 
 def reviewer_name(model):
     """The name a person calls a model by: its alias (deepseek over flash), else its last path part."""
-    known = (MODELS, CLAUDE_MODELS, {"luna": CODEX_MODELS["luna"]})
+    known = (CLAUDE_MODELS, CODEX_MODELS, MODELS)  # sonnet, not CommandCode's "claude" alias for it
     names = [alias for aliases in known for alias, full in aliases.items() if full == model]
     return "deepseek" if "deepseek" in names else names[0] if names else model.rsplit("/", 1)[-1]
 

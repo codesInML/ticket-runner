@@ -10,7 +10,8 @@ import time
 
 from .display import say
 from .processes import attempt, edited, git, kill, probe, read_env, rebasing, untracked
-from .settings import BLUE, BOLD, CONFIG, DIM, Fatal, GREEN, RED, RETRYABLE, REVIEW_PROTOCOL, YELLOW
+from .epic_review import reviewer_name
+from .settings import BLUE, BOLD, CONFIG, DIM, Fatal, GREEN, RED, REPAIR_PROTOCOL, RETRYABLE, YELLOW
 from .text import nested_sections, section, verdict
 
 
@@ -324,46 +325,60 @@ End with exactly one line: STATUS=COMPLETE, STATUS=NEEDS_HUMAN, or STATUS=BLOCKE
         return True
 
     def repair_review(self, rec, wt, tip):
-        """One epic reviewer reads only the repair, so the epic review's SHIP extends to the repaired head."""
+        """Every epic reviewer reads only the repair, each in its own session, so the epic review's SHIP extends to
+        the repaired head only when all of them pass it. They run in turn; the first FAIL stops the rest."""
         a, vdir, head = self.a, self.folder / "verify", git(wt, "rev-parse", "HEAD")
+        models, fingerprint = list(a.epic_review_models), self.data.get("_review", {}).get("fingerprint")
         rr = rec.setdefault("repairReview", {})
-        if rr.get("status") == "pass" and rr.get("protocol") == REVIEW_PROTOCOL and \
-                rr.get("base") == tip and rr.get("head") == head and \
-                rr.get("fingerprint") == self.data.get("_review", {}).get("fingerprint"):
+        same = rr.get("protocol") == REPAIR_PROTOCOL and rr.get("models") == models and \
+            rr.get("base") == tip and rr.get("head") == head
+        if same and rr.get("status") == "pass" and rr.get("fingerprint") == fingerprint:
             self.accept_repair(head, tip)
             return True
-        model = a.epic_review_models[-1]
-        session = rr.get("sessionId") if self.resuming and rr.get("status") in RETRYABLE and rr.get("head") == head \
-            else None
-        self.update(rr, base=tip, head=head, status="in-progress", drop=() if session else ("sessionId",))
-        say(f"\n━━ Repair review of {tip[:8]}..{head[:8]} with {model} ━━", BOLD, BLUE)
-        before = untracked(wt)
-        text = self.run_agent(model, a.epic_review_effort, a.epic_review_max_turns,
-                              self.repair_review_prompt(wt, tip, vdir), vdir / "repair-review", rr, session,
-                              cwd=wt, tag="repair review", color=self.stage_color(4), stage="repair review")
-        self.guard()
-        if self.verify_tree_problem(wt, head) or untracked(wt) - before:
-            self.update(rec, unexpectedUntracked=sorted(untracked(wt) - before))
-            self.epic_fail(rec, "needs-human", f"the repair review changed {os.path.relpath(wt)}, but it must be "
-                           "read-only; inspect the worktree, then --epic-only")
-            return False
-        if rr["status"] != "reported":
-            self.epic_fail(rec, rr["status"], f"the repair review ended {rr['status']}; --resume --epic-only "
-                           f"continues it (logs in {vdir / 'repair-review'})")
-            return False
-        result = verdict(text, r"VERDICT=(PASS|FAIL)")
-        _, problem = self.parse_findings(text, {"letter": "R"}, r"VERDICT=(PASS|FAIL)")
-        if result != "PASS" or problem:
-            self.update(rr, status="fail")
-            self.epic_fail(rec, "needs-human", ("the repair review found blocking problems in the verify repair"
-                                                if result == "FAIL" else f"the repair review is unusable: {problem}") +
-                           f"; see {vdir / 'repair-review' / 'final.txt'}. Fix it in {os.path.relpath(wt)} "
-                           "(commit there), then --epic-only")
-            return False
-        self.update(rr, status="pass", protocol=REVIEW_PROTOCOL,
-                    fingerprint=self.data["_review"]["fingerprint"])
+        # A reviewer's record survives only for the same repair; from an older shape, every reviewer starts fresh.
+        reviewers = rr.get("reviewers") if same and isinstance(rr.get("reviewers"), dict) else {}
+        self.update(rr, protocol=REPAIR_PROTOCOL, models=models, base=tip, head=head, status="in-progress",
+                    reviewers=reviewers, drop=("sessionId",))
+        names = [reviewer_name(m) for m in models]
+        for i, model in enumerate(models):
+            r = reviewers.setdefault(model, {})
+            if r.get("status") == "pass" and r.get("fingerprint") == fingerprint:
+                continue
+            folder = vdir / "repair-review" if len(models) == 1 else vdir / "repair-review" / f"{chr(97 + i)}-{names[i]}"
+            tag = "repair review" if len(models) == 1 else f"repair review {names[i]}"
+            session = r.get("sessionId") if self.resuming and r.get("status") in RETRYABLE else None
+            self.update(r, status="in-progress", drop=() if session else ("sessionId",))
+            say(f"\n━━ Repair review of {tip[:8]}..{head[:8]} with {model} ━━", BOLD, BLUE)
+            before = untracked(wt)
+            text = self.run_agent(model, a.epic_review_effort, a.epic_review_max_turns,
+                                  self.repair_review_prompt(wt, tip, vdir), folder, r, session,
+                                  cwd=wt, tag=tag, color=self.stage_color(4), stage="repair review")
+            self.guard()
+            if self.verify_tree_problem(wt, head) or untracked(wt) - before:
+                self.update(rec, unexpectedUntracked=sorted(untracked(wt) - before))
+                self.epic_fail(rec, "needs-human", f"the repair review by {model} changed {os.path.relpath(wt)}, but "
+                               "it must be read-only; inspect the worktree, then --epic-only")
+                return False
+            if r["status"] != "reported":
+                self.update(rr, status=r["status"])
+                self.epic_fail(rec, r["status"], f"the repair review by {model} ended {r['status']}; --resume "
+                               f"--epic-only continues it (logs in {folder})")
+                return False
+            result = verdict(text, r"VERDICT=(PASS|FAIL)")
+            _, problem = self.parse_findings(text, {"letter": "R"}, r"VERDICT=(PASS|FAIL)")
+            if result != "PASS" or problem:
+                self.update(r, status="fail")
+                self.update(rr, status="fail")
+                self.epic_fail(rec, "needs-human", (f"the repair review by {model} found blocking problems in the "
+                                                    "verify repair" if result == "FAIL" else
+                                                    f"the repair review by {model} is unusable: {problem}") +
+                               f"; see {folder / 'final.txt'}. Fix it in {os.path.relpath(wt)} "
+                               "(commit there), then --epic-only")
+                return False
+            self.update(r, status="pass", fingerprint=fingerprint)
+        self.update(rr, status="pass", fingerprint=fingerprint)
         self.accept_repair(head, tip)
-        say(f"Repair review passed for {head[:8]}", GREEN, BOLD)
+        say(f"Repair review passed for {head[:8]} ({' + '.join(models)})", GREEN, BOLD)
         return True
 
     def accept_repair(self, head, tip):

@@ -568,18 +568,23 @@ sys.exit(8 if cap else 0)
     def test_provider_error_cannot_pass_even_with_complete_text(self):
         self.check_failure('error', 'provider-error')
 
-    def test_first_run_must_name_backend_and_workflow_then_reuses_them(self):
+    def test_first_run_must_name_workflow_defaults_to_codex_then_reuses_them(self):
         env = dict(self.env, ISSUES=json.dumps(self.issues), MODE='success')
         self.free_main_folder()
         def bare(*args, **extra):
             return subprocess.run(self.argv(*args), cwd=self.root, env=dict(env, **extra), capture_output=True, text=True)
-        for args, extra, message in (((), {}, '--backend and --workflow are required'),
-                                     (('--workflow', 'pocock'), {}, '--backend is required'),
+        for args, extra, message in (((), {}, '--workflow is required'),
                                      (('--backend', 'commandcode'), {}, '--workflow is required'),
                                      (('--backend', 'commandcode'), {'WORKFLOW': ''}, '--workflow is required')):
             result = bare('--dry-run', *args, **extra)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(message, result.stderr)
+        # No backend named and none saved: codex, said so, and refused here for want of its CLI and login.
+        result = bare('--dry-run', '--workflow', 'pocock', CODEX_BIN='/no/such/codex', CODEX_HOME=str(self.root / 'none'))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Backend: codex (default)', result.stdout)
+        self.assertIn('Codex binary not found', result.stderr)
+        self.assertFalse((self.root / '.scratch/run-tickets-commandcode/207/state.json').exists())
         self.assertEqual(self.calls_made(), 0)
         for args, extra in ((('--backend', 'commandcode', '--workflow', 'pocock'), {}),
                             ((), {'BACKEND': 'commandcode', 'WORKFLOW': 'pocock'})):
@@ -1925,7 +1930,7 @@ sys.exit(8 if cap else 0)
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.kinds(), ['implement', 'implement', 'epic review', 'epic review', 'cross', 'repair',
-                                        'repair review', 'launch plan'])
+                                        'repair review', 'repair review', 'launch plan'])
         repair = self.call('repair')
         self.assertIn(str(self.skills / 'debugging-and-error-recovery' / 'SKILL.md'), self.prompt(repair))
         self.assertIn('$ test -f fixed.txt', self.prompt(repair))
@@ -1969,7 +1974,7 @@ sys.exit(8 if cap else 0)
         result = self.run_script('--epic-only')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.kinds(), ['implement', 'implement', 'epic review', 'epic review', 'cross', 'repair',
-                                        'repair review', 'launch plan'])
+                                        'repair review', 'repair review', 'launch plan'])
         self.assertEqual((self.root / 'fixed.txt').read_text(), 'by hand')
 
     def test_verify_repair_touching_a_protected_file_is_not_merged(self):
@@ -2005,7 +2010,7 @@ sys.exit(8 if cap else 0)
         result = self.run_script(mode='verify-fail')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.kinds(), ['implement', 'implement', 'epic review', 'epic review', 'cross', 'verifier',
-                                        'repair', 'verifier', 'repair review', 'launch plan'])
+                                        'repair', 'verifier', 'repair review', 'repair review', 'launch plan'])
         self.assertIn('FAILED runtime checks', self.prompt(self.call('repair')))
         self.assertTrue((self.root / 'fixed.txt').exists())
 
@@ -2270,7 +2275,7 @@ sys.exit(8 if cap else 0)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.state()['_ship']['status'], 'merged')
         self.assertEqual(self.kinds().count('epic review'), 2)
-        self.assertEqual(self.kinds().count('repair review'), 1)
+        self.assertEqual(self.kinds().count('repair review'), 2)  # one per epic reviewer
 
     def test_consecutive_repairs_extend_coverage_without_repeating_epic_review(self):
         self.configure(verify=['test -f "$REQUIRED_FIX"'])
@@ -2288,7 +2293,7 @@ sys.exit(8 if cap else 0)
         result = self.run_script('--epic-only', '--merge')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.kinds().count('epic review'), 2)
-        self.assertEqual(self.kinds().count('repair review'), 2)
+        self.assertEqual(self.kinds().count('repair review'), 4)  # two repairs, two reviewers each
 
     def test_partial_malformed_findings_are_rejected(self):
         result = self.run_script(mode='mixed-findings')
@@ -2495,7 +2500,7 @@ sys.exit(8 if cap else 0)
         self.configure(verify=["test -f fixed.txt"], gate=["true"])
         result = self.run_script(mode='repair-review-fail')
         self.assertEqual(result.returncode, 1)
-        self.assertIn('repair review found blocking problems', self.state()['_verify']['reason'])
+        self.assertIn('repair review by deepseek/deepseek-v4.1-flash found blocking problems', self.state()['_verify']['reason'])
         self.assertFalse((self.root / 'fixed.txt').exists())
         self.assertNotIn('_ship', self.state())
 

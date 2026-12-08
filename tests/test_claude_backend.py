@@ -73,6 +73,11 @@ emit({'type': 'system', 'subtype': 'api_retry', 'attempt': 1, 'max_retries': 10,
 emit({'type': 'rate_limit_event', 'session_id': session})
 if 'You are an epic reviewer' in prompt:
     done('## INTEGRATION\\nFits.\\n## FINDINGS\\nNone.\\nVERDICT=SHIP', 'epic-' + model)
+if 'Self-check' in prompt or 'Cross-examination' in prompt: done('## ANSWERS\\nCHECK=DONE', resumed or 'check-' + model)
+if 'You are the repair reviewer' in prompt:
+    fail = os.environ.get('REPAIR_FAIL') == 'claude'
+    done('## FINDINGS\\n' + ('- R1 BLOCKING fixed.txt:1 — wrong fix — cat fixed.txt\\nVERDICT=FAIL' if fail
+         else 'None.\\nVERDICT=PASS'), 'repair-' + model)
 if 'You are the ticket reviewer' in prompt:
     done('## BLOCKING\\nNone.\\n## DEFERRED\\nNone.\\nVERDICT=PASS', 'review-' + ticket)
 if 'You write the launch plan' in prompt:

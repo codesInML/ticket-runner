@@ -1,4 +1,4 @@
-"""Agent sessions on the run's backend, their spend, and logged shell processes."""
+"""Agent sessions on each model's backend, their spend, and logged shell processes."""
 
 import copy
 import json
@@ -27,25 +27,26 @@ class AgentProcesses:
 
     def run_agent(self, model, effort, turns, prompt, folder, record, session=None, cwd=None,
                   tag="review", color=BLUE, browser=False, stage="implement"):
-        """One agent session on the run's backend; its final text. `stage` names its cost."""
+        """One agent session on the CLI that runs `model`; its final text. `stage` names its cost."""
         cwd = cwd or self.tree
-        instructions = self.codex_snapshot(cwd) if self.backend.name == "codex" else None
+        backend = self.backend_for(model)
+        instructions = self.codex_snapshot(cwd) if backend.name == "codex" else None
         folder.mkdir(parents=True, exist_ok=True)
-        if session and record.get("backend", "commandcode") != self.backend.name:
+        if session and record.get("backend", "commandcode") != backend.name:
             session = None  # a session saved by the other CLI cannot be resumed by this one
         number = record.get("attempts", 0) + 1
         # Kept once a record has one, so a commandcode attempt after a claude one can resume its own session.
         self.update(record, attempts=number, model=model, effort=effort, maxTurns=turns,
-                    **({"backend": self.backend.name} if self.backend.name != "commandcode" or "backend" in record else {}))
-        argv = self.backend.argv(model, effort, turns, prompt, session, cwd, browser)
-        stream = self.backend.stream(turns)
+                    **({"backend": backend.name} if backend.name != "commandcode" or "backend" in record else {}))
+        argv = backend.argv(model, effort, turns, prompt, session, cwd, browser)
+        stream = backend.stream(turns)
         # Separate stdout NDJSON from stderr, and preserve every attempt's logs.
         events = folder / f"attempt-{number}.jsonl"
         started = time.monotonic()
         say(f"{tag} streaming to {os.path.relpath(events)}", DIM)
         with events.open("w") as output, (folder / f"attempt-{number}.log").open("w") as errors:
             child = self.spawn_child(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=errors, text=True,
-                                     env=self.backend.env())
+                                     env=backend.env())
             try:
                 for line in child.stdout:
                     output.write(line)

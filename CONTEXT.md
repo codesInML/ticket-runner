@@ -36,8 +36,9 @@ _Avoid_: Repair ticket, follow-up ticket
 The skill set an epic's prompts follow: pocock or osmani.
 
 **Backend**:
-The agent CLI and account every session of a run uses: commandcode, claude (Claude Code on the operator's
-subscription), or codex (the Codex CLI on the operator's ChatGPT subscription).
+A run's own agent CLI and account, and the source of its default models: commandcode, claude (Claude Code on
+the operator's subscription), or codex (the Codex CLI on the operator's ChatGPT subscription; the default). A
+stage whose model belongs to another CLI runs on that one (docs/adr/0006-*).
 _Avoid_: Engine, harness, provider
 
 ## Waiting on a person
@@ -58,8 +59,7 @@ _Avoid_: Final stages, post-ticket stages
 
 **Ticket review**:
 A read-only review of one ticket's diff by a different model family, before it integrates (osmani only). On
-the claude and codex backends it is, by default, the implementer's own model in a fresh session that never
-saw the implementation.
+codex it is Haiku on Claude Code by default; on claude it is, by default, Sonnet reviewing Haiku's work.
 
 **Epic review**:
 The review of the whole epic diff by one or two reviewers, ending in SHIP or in fix tickets.
@@ -83,9 +83,10 @@ The stage that runs the project's verify commands and runtime checks against the
 The single agent that fixes a failed verify in the verify worktree.
 
 **Repair review**:
-A one-reviewer review of only a repair's diff: the verify repair's, extending the epic review's SHIP to
-the repaired head, or a person's commits on the epic branch after the epic review blocked, which marks
-each open finding fixed or not and ships when nothing still blocks. It never re-reviews the whole epic.
+A review of only a repair's diff. The verify repair's is read by every epic reviewer in turn, each in a fresh
+session, and extends the epic review's SHIP to the repaired head only when all of them pass it. A person's
+commits on the epic branch after the epic review blocked are read by the last reviewer alone, which marks each
+open finding fixed or not and ships when nothing still blocks. It never re-reviews the whole epic.
 
 **Launch plan**:
 The runner-pasted section of the pull request covering the pre-launch checklist, risk and rollback.

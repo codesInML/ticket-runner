@@ -1,5 +1,8 @@
 # The codex backend runs on the operator's ChatGPT subscription in its own home
 
+> Amended by ADR-0006: codex is now the default backend, and a stage whose model is a Claude model runs on
+> Claude Code. Its default reviewers are Claude's, and its Sol is `gpt-6.2-sol`.
+
 A run on `--backend codex` uses the Codex CLI on the operator's ChatGPT subscription for every session.
 The runner owns `.scratch/codex-home`, writes its config and symlinks its `auth.json` to the operator's
 login. Preflight requires ChatGPT auth and `gpt-*` models; inherited authentication and endpoint

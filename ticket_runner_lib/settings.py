@@ -1,6 +1,7 @@
 """Models, workflow defaults, terminal settings, and runner exceptions."""
 
 import os
+import re
 import sys
 import threading
 
@@ -31,10 +32,12 @@ WORKFLOWS = ("pocock", "osmani")
 BACKENDS = ("commandcode", "claude", "codex")
 # The company API key backend docs/adr/0002-* described: a saved epic can still name it.
 REMOVED_BACKEND = "claude-api"
-CODEX_MODELS = {"luna": "gpt-6-luna", "sol": "gpt-6.1-sol"}
+# The backend an epic's first run uses when neither --backend nor BACKEND names one.
+DEFAULT_BACKEND = "codex"
+CODEX_MODELS = {"luna": "gpt-6-luna", "sol": "gpt-6.2-sol", "terra": "gpt-6.1-terra"}
 CODEX_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 EFFORTS.update({CODEX_MODELS["luna"]: CODEX_EFFORTS,
-                CODEX_MODELS["sol"]: CODEX_EFFORTS | {"ultra"}})
+                **{m: CODEX_EFFORTS | {"ultra"} for m in (CODEX_MODELS["sol"], CODEX_MODELS["terra"], "gpt-6.1-sol")}})
 CLAUDE_MODELS = {"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5", "haiku": "claude-haiku-5-5"}
 CLAUDE_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 EFFORTS.update({m: CLAUDE_EFFORTS for m in CLAUDE_MODELS.values()})
@@ -89,13 +92,41 @@ COMMANDCODE_DEFAULTS = {"": ("flash", None), "ticket_review_": ("minimax,glm", "
 # the limit here is the plan's usage.
 CLAUDE_DEFAULTS = {"": ("haiku", "high"), "ticket_review_": ("sonnet", "medium"), "verify_": ("haiku", "high"),
                    "epic_review_": ("opus", "high"), "launch_plan_": ("haiku", "high"), "escalate_": ("sonnet", "medium")}
-CODEX_DEFAULTS = {"": ("luna", "high"), "ticket_review_": ("luna", "high"), "verify_": ("luna", "high"),
-                  "epic_review_": ("sol", "high"), "launch_plan_": ("luna", "low"), "escalate_": ("sol", "medium")}
+# Luna implements; Claude reviews each ticket and, with Sol, the epic, so another model family reads every
+# change (docs/adr/0006-*); Terra takes over a stuck ticket.
+CODEX_DEFAULTS = {"": ("luna", "high"), "ticket_review_": ("haiku", "high"), "verify_": ("luna", "high"),
+                  "epic_review_": ("sonnet,sol", "high"), "launch_plan_": ("luna", "low"),
+                  "escalate_": ("terra", "high")}
 BACKEND_DEFAULTS = {"commandcode": COMMANDCODE_DEFAULTS, "claude": CLAUDE_DEFAULTS, "codex": CODEX_DEFAULTS}
 BACKEND_MODELS = {"commandcode": MODELS, "claude": CLAUDE_MODELS, "codex": CODEX_MODELS}
 BACKEND_EFFORTS = {"commandcode": None, "claude": CLAUDE_EFFORTS, "codex": CODEX_EFFORTS}
+CLAUDE_ID = re.compile(r"claude-[a-z0-9][a-z0-9.-]*")
+CODEX_ID = re.compile(r"gpt-[a-z0-9][a-z0-9.-]*")
+
+
+def resolve_model(name, backend):
+    """A model alias as its full ID: the run's own aliases first, then Claude's and Codex's."""
+    for tables in (BACKEND_MODELS[backend], CLAUDE_MODELS, CODEX_MODELS):
+        if name in tables:
+            return tables[name]
+    return name
+
+
+def model_backend(model, backend):
+    """The backend whose CLI runs a model (docs/adr/0006-*): the run's own when it runs that model, otherwise
+    Claude Code for a claude-* ID and Codex for a gpt-* ID. CommandCode keeps the Claude model it offers itself."""
+    if backend == "commandcode" and model in MODELS.values():
+        return backend
+    if CLAUDE_ID.fullmatch(model):
+        return "claude"
+    if CODEX_ID.fullmatch(model):
+        return "codex"
+    return backend
 # Bumped whenever the shape of a saved epic review changes; an older record is reviewed again.
 REVIEW_PROTOCOL = 3
+# The same for a saved verify repair review, which shared REVIEW_PROTOCOL's numbers up to 3; version 4 is every
+# epic reviewer reading the repair on its own.
+REPAIR_PROTOCOL = 4
 FIX_LABEL = "epic-review-fix"
 VERIFY_SKILLS = ("debugging-and-error-recovery",)
 SHIP_SKILLS = ("shipping-and-launch",)

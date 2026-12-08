@@ -52,13 +52,15 @@ In both workflows the epic review follows code-review-and-quality, the verify re
 debugging-and-error-recovery, the launch plan follows shipping-and-launch, and the verifier
 uses browser-testing-with-devtools when the project config turns the browser on.
 
-A backend is the agent CLI and account of every session in the run, independent of the workflow:
+A backend is the run's own agent CLI and account, independent of the workflow; codex unless named.
+A stage whose model belongs to another CLI runs there: claude-* models on Claude Code, gpt-* on
+Codex (docs/adr/0006-*). The backends:
   commandcode  the command-code CLI and its models.
   claude       Claude Code on the operator's normal login and subscription (docs/adr/0004-*).
-               Every stage must name a Claude model; CLAUDE.md, CLAUDE.local.md and .claude/ join
-               the protected paths; costs record tokens and time only.
+               CLAUDE.md, CLAUDE.local.md and .claude/ join the protected paths whenever a stage
+               runs here; costs record tokens and time only.
   codex        Codex CLI on the operator's ChatGPT subscription, with an isolated CODEX_HOME.
-               Every stage names a gpt-* model; costs record tokens and time only.
+               The default. Its default reviewers run on Claude Code; costs record tokens and time only.
 """
 
 from pathlib import Path
@@ -81,8 +83,9 @@ from .graph import classify, render_graph
 from .processes import attempt, command, dirty
 from .runner import Runner
 from .worktrees import provision_tree
-from .settings import (BACKENDS, BACKEND_DEFAULTS, BACKEND_EFFORTS, BACKEND_MODELS, BOLD, CONFIG, DIM, EFFORTS,
-                       LAUNCH_PLAN_MODELS, MODELS, OSMANI_SOURCE, RED, REMOVED_BACKEND, WORKFLOWS, YELLOW)
+from .settings import (BACKENDS, BACKEND_DEFAULTS, BACKEND_EFFORTS, BOLD, CLAUDE_ID, CODEX_ID, CONFIG,
+                       DEFAULT_BACKEND, DIM, EFFORTS, LAUNCH_PLAN_MODELS, MODELS, OSMANI_SOURCE, RED,
+                       REMOVED_BACKEND, WORKFLOWS, YELLOW, model_backend, resolve_model)
 
 
 def positive(value):
@@ -126,17 +129,20 @@ tokens and time, and --post-costs puts them on the epic issue, never the pull re
 Ticket review (osmani only) alternates by ticket number over --ticket-review-model:
 even tickets get the first model, odd tickets the second; a re-review keeps its model.
 
-Model aliases (codex): luna (gpt-6-luna), sol (gpt-6.1-sol); full gpt-* IDs also work.
-Defaults: luna @ high implements, reviews tickets and verifies; one sol @ high reviews the
-epic and re-checks its own findings; luna @ low writes the launch plan. The same-model
-ticket-review warning is intentional. Login: codex login (ChatGPT subscription, never an API key).
+Model aliases (codex): luna (gpt-6-luna), sol (gpt-6.2-sol), terra (gpt-6.1-terra), plus the
+Claude aliases; full gpt-* and claude-* IDs also work (gpt-6.1-sol only by its full ID).
+Defaults: luna @ high implements and verifies; haiku @ high (on Claude Code) reviews tickets;
+sonnet (on Claude Code) and sol @ high review the epic, cross-examine each other, and both review
+a verify repair, sonnet first; terra @ high takes over a stuck ticket; luna @ low writes the
+launch plan. Login: codex login (ChatGPT subscription, never an API key), and claude auth login
+for the Claude reviewers.
 The runner uses .scratch/codex-home with a symlink to the operator's auth.json and its own
 config. Completed tool items count toward the turn cap; --resume continues the same thread
 with a fresh cap. Usage limits and signed-out logins stop every ticket; request failures
 are retryable provider-error. No dollar costs apply on codex.
 
 Examples:
-  ticket-runner 207 --branch feat/payments --backend codex --workflow osmani --dry-run
+  ticket-runner 207 --branch feat/payments --workflow osmani --dry-run   (codex, the default)
   ticket-runner 207 --branch feat/payments --backend commandcode --workflow pocock --jobs 2 --model muse
   ticket-runner 208 --branch feat/refunds --from feat/payments --backend codex --workflow osmani
   ticket-runner 207 --resume --max-turns 1000
@@ -150,8 +156,9 @@ Examples:
 Osmani plans: every open sub-ticket needs `## Acceptance criteria` and `## Verification`,
 must not be XL or likely touch more than 8 files, and must list every dependency under
 `## Blocked by` (or a native link). The plan check refuses otherwise, on --dry-run too;
---skip-plan-check overrides. --backend and --workflow (or BACKEND and WORKFLOW) are required on an
-epic's first run and saved with its state, so later runs need neither. Switching either is
+--skip-plan-check overrides. --workflow (or WORKFLOW) is required on an epic's first run, and
+--backend (or BACKEND) defaults to codex there; both are saved with its state, so later runs need
+neither. Switching either is
 refused while any ticket is part-way through, unless --switch-backend moves those tickets to the new
 backend (for example when one account runs out): their commits stay, but their sessions start fresh.
 An epic saved on the removed claude-api backend
@@ -224,9 +231,9 @@ Env: BACKEND, COMMANDCODE_BIN, CLAUDE_BIN, CODEX_BIN, CODEX_HOME, WORKFLOW, IMPL
     p.add_argument("--workflow", choices=WORKFLOWS, default=os.getenv("WORKFLOW"),
                    help="skills the prompts follow; required on an epic's first run, then saved with it")
     p.add_argument("--backend", default=os.getenv("BACKEND") or None,
-                   help="agent CLI and account of every session in the run: commandcode, claude (Claude Code on "
-                   "your subscription) or codex (ChatGPT subscription); required on an epic's first run, then saved "
-                   "with it")
+                   help="the run's own agent CLI and account: commandcode, claude (Claude Code on your "
+                   "subscription) or codex (ChatGPT subscription; the default on an epic's first run), then saved "
+                   "with it. A stage whose model belongs to another CLI runs there")
     p.add_argument("--switch-backend", action="store_true",
                    help="move an epic to --backend even while tickets are part-way through; their saved sessions "
                    "cannot be resumed by the new CLI, so those tickets start fresh sessions in their worktrees")
@@ -239,7 +246,7 @@ Env: BACKEND, COMMANDCODE_BIN, CLAUDE_BIN, CODEX_BIN, CODEX_HOME, WORKFLOW, IMPL
                    help="tickets implemented at once (default 3)")
     p.add_argument("--ticket-review-model", default=os.getenv("TICKET_REVIEW_MODEL"),
                    help="comma-separated models ticket reviews alternate over (osmani; default minimax,glm; sonnet on "
-                   "claude)")
+                   "claude; haiku on codex)")
     p.add_argument("--ticket-review-effort", default=os.getenv("TICKET_REVIEW_EFFORT"))
     p.add_argument("--ticket-review-max-turns", type=positive, default=os.getenv("TICKET_REVIEW_MAX_TURNS", "500"))
     p.add_argument("--skip-plan-check", action="store_true", help="run an osmani epic despite plan check refusals")
@@ -250,7 +257,8 @@ Env: BACKEND, COMMANDCODE_BIN, CLAUDE_BIN, CODEX_BIN, CODEX_HOME, WORKFLOW, IMPL
     p.add_argument("--no-verify", action="store_true", help="skip the verify stage")
     p.add_argument("--epic-review-model", default=os.getenv("EPIC_REVIEW_MODEL"),
                    help="one or two comma-separated, different epic reviewers (default deepseek,glm; opus on "
-                   "claude); two cross-examine each other's findings, one re-checks its own")
+                   "claude; sonnet,sol on codex); two cross-examine each other's findings, one re-checks its own; "
+                   "each reviews a verify repair in turn")
     p.add_argument("--epic-review-effort", default=os.getenv("EPIC_REVIEW_EFFORT"))
     p.add_argument("--epic-review-max-turns", type=positive, default=os.getenv("EPIC_REVIEW_MAX_TURNS", "500"))
     p.add_argument("--launch-plan-model", default=os.getenv("LAUNCH_PLAN_MODEL"),
@@ -259,7 +267,7 @@ Env: BACKEND, COMMANDCODE_BIN, CLAUDE_BIN, CODEX_BIN, CODEX_HOME, WORKFLOW, IMPL
     p.add_argument("--launch-plan-effort", default=os.getenv("LAUNCH_PLAN_EFFORT"))
     p.add_argument("--launch-plan-max-turns", type=positive, default=os.getenv("LAUNCH_PLAN_MAX_TURNS", "500"))
     p.add_argument("--escalate-model", default=os.getenv("ESCALATE_MODEL"),
-                   help="model that takes over a stuck ticket before it needs a human, or 'off' (default sol on "
+                   help="model that takes over a stuck ticket before it needs a human, or 'off' (default terra on "
                    "codex, sonnet on claude, off on commandcode)")
     p.add_argument("--escalate-effort", default=os.getenv("ESCALATE_EFFORT"))
     p.add_argument("--escalate-max-turns", type=positive, default=os.getenv("ESCALATE_MAX_TURNS", "500"))
@@ -294,13 +302,15 @@ Env: BACKEND, COMMANDCODE_BIN, CLAUDE_BIN, CODEX_BIN, CODEX_HOME, WORKFLOW, IMPL
         p.error("--merge needs the verify stage, the epic review and the ship stage: drop --only, --no-verify, "
                 "--no-epic-review and --no-ship")
     # Named by the operator, or saved with the epic; a first run has to name it, as the account costs real usage.
-    a.backend_named = a.backend is not None
+    a.backend_named, a.backend_defaulted = a.backend is not None, False
     if not a.backend_named:
         meta = saved_settings(a.parent)
         if meta is None:
-            p.error(f"--backend{' and --workflow are' if a.workflow is None else ' is'} required on an epic's first "
-                    f"run (or set BACKEND{' and WORKFLOW' if a.workflow is None else ''}); later runs reuse what it saved")
-        a.backend = meta.get("backend") or "commandcode"  # state from before the backend was saved is commandcode's
+            if a.workflow is None:
+                p.error("--workflow is required on an epic's first run (or set WORKFLOW); later runs reuse what it saved")
+            a.backend, a.backend_defaulted = DEFAULT_BACKEND, True
+        else:
+            a.backend = meta.get("backend") or "commandcode"  # state from before the backend was saved is commandcode's
         if a.backend == REMOVED_BACKEND:
             p.error(f"#{a.parent} ran on the removed {REMOVED_BACKEND} backend, billed to a company API key; pass "
                     "--backend claude to continue it on your subscription, or another backend")
@@ -309,21 +319,21 @@ Env: BACKEND, COMMANDCODE_BIN, CLAUDE_BIN, CODEX_BIN, CODEX_HOME, WORKFLOW, IMPL
     if a.backend not in BACKENDS:  # argparse leaves an environment default unchecked
         p.error(f"--backend must be one of {', '.join(BACKENDS)}")
     # Defaults belong to the backend: a flag or env var always wins over them.
-    aliases = BACKEND_MODELS[a.backend]
+    alias = lambda name: resolve_model(name, a.backend)
     for prefix, defaults in BACKEND_DEFAULTS[a.backend].items():
         for field, value in zip(("model", "effort"), defaults):
             if getattr(a, prefix + field) is None:
                 setattr(a, prefix + field, value)
-    a.model = aliases.get(a.model, a.model)
-    a.epic_review_models = [aliases.get(m, m) for m in a.epic_review_model.replace(" ", "").split(",") if m]
+    a.model = alias(a.model)
+    a.epic_review_models = [alias(m) for m in a.epic_review_model.replace(" ", "").split(",") if m]
     if not 1 <= len(a.epic_review_models) <= 2 or len(set(a.epic_review_models)) < len(a.epic_review_models):
         p.error("--epic-review-model needs one or two different models")
-    a.verify_model = aliases.get(a.verify_model, a.verify_model)
-    a.escalate_model = None if a.escalate_model == "off" else aliases.get(a.escalate_model, a.escalate_model)
+    a.verify_model = alias(a.verify_model)
+    a.escalate_model = None if a.escalate_model == "off" else alias(a.escalate_model)
     if a.backend == "commandcode" and a.launch_plan_model not in LAUNCH_PLAN_MODELS:
         p.error(f"--launch-plan-model must be one of {', '.join(LAUNCH_PLAN_MODELS)}")
-    a.launch_plan_model = aliases.get(a.launch_plan_model, a.launch_plan_model)
-    a.ticket_review_models = [aliases.get(m, m) for m in a.ticket_review_model.replace(" ", "").split(",") if m]
+    a.launch_plan_model = alias(a.launch_plan_model)
+    a.ticket_review_models = [alias(m) for m in a.ticket_review_model.replace(" ", "").split(",") if m]
     if not a.ticket_review_models:
         p.error("--ticket-review-model needs at least one model")
     if a.effort is None:
@@ -332,9 +342,11 @@ Env: BACKEND, COMMANDCODE_BIN, CLAUDE_BIN, CODEX_BIN, CODEX_HOME, WORKFLOW, IMPL
                           *([(a.escalate_model, a.escalate_effort)] if a.escalate_model else []),
                           *((m, a.epic_review_effort) for m in a.epic_review_models),
                           *((m, a.ticket_review_effort) for m in a.ticket_review_models)]:
-        allowed = EFFORTS.get(model) or BACKEND_EFFORTS[a.backend]
+        allowed = EFFORTS.get(model) or BACKEND_EFFORTS[model_backend(model, a.backend)]
         if allowed and effort != "none" and effort not in allowed:
             p.error(f"{model} effort must be one of {sorted(allowed)}, or none")
+    # Every CLI the run starts a session on: its own, and the one each stage's model belongs to.
+    a.backends = sorted({a.backend, *(model_backend(m, a.backend) for _, m, _, _ in stage_models(a))})
     return a
 
 
@@ -349,14 +361,21 @@ def stage_models(a):
 
 
 def backend_refusals(a):
-    """Prove the run-wide model and account boundary before any spend, including on a dry run."""
+    """Prove each stage's model and account boundary before any spend, including on a dry run."""
+    refusals = []
     if a.backend == "commandcode":
         # Luna is left out of this backend entirely, so no flag or environment variable brings it back.
-        return [f"{stage} model {model} is Luna, which commandcode no longer runs; choose another model"
-                for stage, model, _, _ in stage_models(a) if re.search(r"\bluna\b", model, re.I)]
-    if a.backend == "codex":
-        refusals = [f"{stage} model {model} is not a gpt-* model; codex runs every stage on the Codex CLI"
-                    for stage, model, _, _ in stage_models(a) if not re.fullmatch(r"gpt-[a-z0-9][a-z0-9.-]*", model)]
+        refusals += [f"{stage} model {model} is Luna, which commandcode no longer runs; choose another model"
+                     for stage, model, _, _ in stage_models(a) if re.search(r"\bluna\b", model, re.I)]
+    for stage, model, _, _ in stage_models(a):
+        where = model_backend(model, a.backend)
+        if where == "codex" and not CODEX_ID.fullmatch(model):
+            refusals.append(f"{stage} model {model} is not a gpt-* model; codex runs every stage on the Codex CLI "
+                            "except a Claude model's, which runs on Claude Code")
+        elif where == "claude" and not CLAUDE_ID.fullmatch(model):
+            refusals.append(f"{stage} model {model} is not a Claude model, and claude runs every stage on Claude "
+                            "Code unless it names a gpt-* model")
+    if "codex" in a.backends:
         if not shutil.which(a.codex_binary):
             refusals.append("Codex binary not found; install it or set CODEX_BIN")
         try:
@@ -365,27 +384,32 @@ def backend_refusals(a):
             auth = None
         if not isinstance(auth, dict) or auth.get("auth_mode") != "chatgpt":
             refusals.append(f"ChatGPT login required at {a.codex_auth}: run `codex login`, then --resume")
-        return refusals
-    refusals = [f"{stage} model {model} is not a Claude model, and claude runs every stage on Claude Code"
-                for stage, model, _, _ in stage_models(a) if not re.fullmatch(r"claude-[a-z0-9][a-z0-9.-]*", model)]
-    claude = ClaudeCode()
-    if not shutil.which(claude.binary):
-        refusals.append("Claude Code binary not found; install it or set CLAUDE_BIN")
-    else:
-        refusals += filter(None, [claude.login_problem()])
+    if "claude" in a.backends:
+        claude = ClaudeCode()
+        if not shutil.which(claude.binary):
+            refusals.append("Claude Code binary not found; install it or set CLAUDE_BIN")
+        else:
+            refusals += filter(None, [claude.login_problem()])
     return refusals
 
 
 def plan_models(a):
     """The backend and each stage's model for --dry-run."""
-    head = f"Backend: {a.backend}" + (", your claude.ai subscription" if a.backend == "claude" else "")
-    if a.backend == "codex":
-        head += f", ChatGPT login from {a.codex_auth}"
+    head = f"Backend: {a.backend}" + (" (default)" if getattr(a, "backend_defaulted", False) else "")
+    accounts = {"claude": "your claude.ai subscription",
+                "codex": f"ChatGPT login from {getattr(a, 'codex_auth', None)}"}
+    for name in [a.backend, *(b for b in a.backends if b != a.backend)]:
+        if name in accounts:
+            head += (", " if name == a.backend else f"; {'Claude Code' if name == 'claude' else 'Codex'} on ") \
+                + accounts[name]
     lines, seen = [paint(head, BOLD)], set()
+    names = {"claude": "Claude Code", "codex": "Codex", "commandcode": "CommandCode"}
     for stage, model, effort, turns in stage_models(a):
         if stage == "ticket review" and a.workflow != "osmani":
             continue
-        lines.append(f"  {stage if stage not in seen else '':<13} {model} @ {effort}, {turns} turns")
+        where = model_backend(model, a.backend)
+        on = f" on {names[where]}" if where != a.backend else ""
+        lines.append(f"  {stage if stage not in seen else '':<13} {model} @ {effort}, {turns} turns{on}")
         seen.add(stage)
     return "\n".join(lines)
 
@@ -416,7 +440,7 @@ def epic_base(a, branch):
 
 def main():
     a = parse_args()
-    if a.backend == "codex":
+    if "codex" in a.backends:
         a.codex_auth, a.codex_binary = codex_auth(), os.getenv("CODEX_BIN", "codex")
         strip_codex_auth()
     root = Path(command("git", "rev-parse", "--show-toplevel"))
@@ -542,7 +566,10 @@ def run_checkout(a, root, folder):
                                              f"{a.epic_review_max_turns} turns")
     ticket_review = (f"; ticket review: {'/'.join(a.ticket_review_models)} @ {a.ticket_review_effort}, "
                      f"{a.ticket_review_max_turns} turns") if osmani else ""
-    backend = "Backend: claude (your claude.ai subscription). " if a.backend == "claude" else ""
+    backend = (f"Backend: {a.backend}{' (default)' if getattr(a, 'backend_defaulted', False) else ''}"
+               + (f", with {' and '.join(b for b in a.backends if b != a.backend)} for some stages"
+                  if len(a.backends) > 1 else "") + (" (Claude Code on your claude.ai subscription)"
+                                                      if "claude" in a.backends else "") + ". ")
     say(f"{backend}Workflow: {a.workflow}. Implement: {a.model}/{a.effort}, {a.max_turns} turns, {a.jobs} at once"
         f"{ticket_review}; epic review: {review}", DIM)
     if osmani and a.model in a.ticket_review_models:
@@ -586,7 +613,7 @@ def run_checkout(a, root, folder):
         return 1 if refusals else 0
     if refusals:
         raise RuntimeError("; ".join(refusals))
-    if a.backend == "commandcode" and not shutil.which(os.getenv("COMMANDCODE_BIN", "command-code")):
+    if "commandcode" in a.backends and not shutil.which(os.getenv("COMMANDCODE_BIN", "command-code")):
         raise RuntimeError("CommandCode binary not found; set COMMANDCODE_BIN")
     meta = data.get("_meta", {})
     branch = meta.get("branch") or a.branch
