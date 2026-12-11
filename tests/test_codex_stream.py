@@ -120,12 +120,12 @@ class CodexArguments(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), patch('sys.argv', ['ticket-runner', '207', '--backend', 'codex']):
             a = parse_args()
         self.assertEqual((a.model, a.effort), ('gpt-6-luna', 'high'))
-        self.assertEqual((a.ticket_review_models, a.ticket_review_effort), (['claude-haiku-5-5'], 'high'))
-        self.assertEqual((a.epic_review_models, a.epic_review_effort), (['claude-sonnet-5-5', 'gpt-6.2-sol'], 'high'))
+        self.assertEqual((a.ticket_review_models, a.ticket_review_effort), (['gpt-6-luna'], 'high'))
+        self.assertEqual((a.epic_review_models, a.epic_review_effort), (['gpt-6.1-sol', 'gpt-6.2-sol'], 'high'))
         self.assertEqual((a.verify_model, a.verify_effort), ('gpt-6-luna', 'high'))
         self.assertEqual((a.launch_plan_model, a.launch_plan_effort), ('gpt-6-luna', 'low'))
         self.assertEqual((a.escalate_model, a.escalate_effort), ('gpt-6.1-terra', 'high'))
-        self.assertEqual(a.backends, ['claude', 'codex'])
+        self.assertEqual(a.backends, ['codex'])
         for alias, full in (('sol', 'gpt-6.2-sol'), ('terra', 'gpt-6.1-terra'), ('gpt-6.1-sol', 'gpt-6.1-sol')):
             with patch.dict(os.environ, {}, clear=True), patch('sys.argv', [
                     'ticket-runner', '207', '--backend', 'codex', '--model', alias, '--effort', 'ultra']):

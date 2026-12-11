@@ -120,8 +120,8 @@ the backend that ran it. The dry run marks a stage that runs off the run's backe
 
 Run `codex login` first. Preflight, including `--dry-run`, refuses unless the operator's
 `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) reports `auth_mode: "chatgpt"`, the binary exists,
-and every stage left on Codex names a `gpt-*` model. No API key is used. The default reviewers run on Claude
-Code, so a default codex run also needs `claude auth login` (below). Before spawning children the runner removes
+and every stage left on Codex names a `gpt-*` model. No API key is used. Stages configured for Claude Code also require
+`claude auth login` (below). Before spawning children the runner removes
 inherited `OPENAI_*` and `CODEX_*` variables; only sessions receive the runner-owned `CODEX_HOME` at
 `<project root>/.scratch/codex-home`. Gates, installs and GitHub commands receive none of them.
 
@@ -134,19 +134,19 @@ remain there for `--resume`. Browser verification receives Chrome DevTools confi
 | Stage | Default model | Effort |
 | --- | --- | --- |
 | Implement, fix, integration repair, verify repair | `gpt-6-luna` | high |
-| Ticket review (osmani) | `claude-haiku-5-5` (Claude Code) | high |
-| Epic review, verify repair review | `claude-sonnet-5-5` (Claude Code) + `gpt-6.2-sol` | high |
+| Ticket review (osmani) | `gpt-6-luna` (fresh session) | high |
+| Epic review, verify repair review | `gpt-6.1-sol` + `gpt-6.2-sol` | high |
 | Verify | `gpt-6-luna` | high |
 | Launch plan | `gpt-6-luna` | low |
 | Escalate (a stuck ticket) | `gpt-6.1-terra` | high |
 
 Aliases `luna` (`gpt-6-luna`), `sol` (`gpt-6.2-sol`) and `terra` (`gpt-6.1-terra`), the Claude aliases, or
 full `gpt-*` and `claude-*` IDs work for every stage; flags and environment variables override defaults.
-`gpt-6.1-sol` remains available by its full ID. Luna accepts low/medium/high/xhigh/max; Sol and Terra also
-accept ultra. Sonnet and Sol cross-examine each other's epic review findings; Sol, the last reviewer, takes
-the epic review's own repair round. A verify repair is reviewed by both, Sonnet first: each must pass it, and
-the first FAIL stops the rest and needs a person. Ticket review on Haiku gives Luna's work a second model
-family; naming `luna` there brings back the yellow shared-blind-spot warning.
+Luna accepts low/medium/high/xhigh/max. Sol and Terra also accept ultra. The two Sol versions cross-examine
+each other's epic review findings. 6.2 Sol handles the epic review's own repair round. Both review verify
+repairs, starting with 6.1 Sol. Each must pass the repair. The first FAIL stops review and needs a person.
+Ticket review on Luna shares the implementer's model, so preflight prints the yellow shared-blind-spot
+warning by default. `--ticket-review-model haiku` puts a second family on every ticket.
 
 The runner counts completed tool items and terminates the process group at the stage's turn cap.
 The resulting `turn-cap` is retryable: `--resume` continues the same thread with a fresh count.

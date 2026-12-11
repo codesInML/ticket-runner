@@ -92,10 +92,10 @@ COMMANDCODE_DEFAULTS = {"": ("flash", None), "ticket_review_": ("minimax,glm", "
 # the limit here is the plan's usage.
 CLAUDE_DEFAULTS = {"": ("haiku", "high"), "ticket_review_": ("sonnet", "medium"), "verify_": ("haiku", "high"),
                    "epic_review_": ("opus", "high"), "launch_plan_": ("haiku", "high"), "escalate_": ("sonnet", "medium")}
-# Luna implements; Claude reviews each ticket and, with Sol, the epic, so another model family reads every
-# change (docs/adr/0006-*); Terra takes over a stuck ticket.
-CODEX_DEFAULTS = {"": ("luna", "high"), "ticket_review_": ("haiku", "high"), "verify_": ("luna", "high"),
-                  "epic_review_": ("sonnet,sol", "high"), "launch_plan_": ("luna", "low"),
+# Luna implements and reviews each ticket in a fresh session (docs/adr/0007-*). Both Sol versions
+# review the epic, and Terra takes over a stuck ticket.
+CODEX_DEFAULTS = {"": ("luna", "high"), "ticket_review_": ("luna", "high"), "verify_": ("luna", "high"),
+                  "epic_review_": ("gpt-6.1-sol,gpt-6.2-sol", "high"), "launch_plan_": ("luna", "low"),
                   "escalate_": ("terra", "high")}
 BACKEND_DEFAULTS = {"commandcode": COMMANDCODE_DEFAULTS, "claude": CLAUDE_DEFAULTS, "codex": CODEX_DEFAULTS}
 BACKEND_MODELS = {"commandcode": MODELS, "claude": CLAUDE_MODELS, "codex": CODEX_MODELS}

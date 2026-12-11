@@ -102,7 +102,7 @@ class CodexBackendTests(base.RunnerTests):
         self.env.update(CODEX_BIN=str(self.bin / 'codex'), CODEX_HOME=str(self.operator),
                         OPERATOR_AUTH=str(self.auth), ENV_LOG=str(self.root / 'env.log'))
         self.env.pop('BACKEND', None)
-        # Codex-only checks keep every stage on Codex; the default's Claude reviewers have tests of their own.
+        # Tests that focus on other stages use one epic reviewer.
         self.env.update(TICKET_REVIEW_MODEL='luna', EPIC_REVIEW_MODEL='sol')
         self.fake('claude', CLAUDE)
         self.env['CLAUDE_BIN'] = str(self.bin / 'claude')
@@ -121,62 +121,59 @@ class CodexBackendTests(base.RunnerTests):
             self.env.pop(name)
         result = self.run_codex('--dry-run', '--workflow', 'osmani')
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertIn(f'Backend: codex, ChatGPT login from {self.auth}; Claude Code on your claude.ai subscription',
-                      result.stdout)
+        self.assertIn(f'Backend: codex, ChatGPT login from {self.auth}\n', result.stdout)
         for text in ('implement     gpt-6-luna @ high, 500 turns\n',
-                     'ticket review claude-haiku-5-5 @ high, 500 turns on Claude Code',
-                     'epic review   claude-sonnet-5-5 @ high, 500 turns on Claude Code',
+                     'ticket review gpt-6-luna @ high, 500 turns\n',
+                     'epic review   gpt-6.1-sol @ high, 500 turns',
                      'gpt-6.2-sol @ high, 500 turns\n', 'launch plan   gpt-6-luna @ low',
                      'escalate      gpt-6.1-terra @ high'):
             self.assertIn(text, result.stdout)
-        self.assertNotIn('ticket review shares', result.stderr)
-        result = self.run_codex('--dry-run', '--workflow', 'osmani', '--ticket-review-model', 'luna')
+        # Luna reviews Luna's tickets by default (ADR-0007), so the shared-blind-spot warning always shows.
         self.assertIn('ticket review shares gpt-6-luna with the implementer', result.stderr)
+        result = self.run_codex('--dry-run', '--workflow', 'osmani', '--ticket-review-model', 'haiku')
+        self.assertIn('ticket review claude-haiku-5-5 @ high, 500 turns on Claude Code', result.stdout)
+        self.assertNotIn('ticket review shares', result.stderr)
 
-    def test_default_reviewers_run_on_claude_code_and_the_rest_on_codex(self):
+    def test_default_epic_reviewers_both_run_on_codex(self):
         self.plan_osmani()
         for name in ('TICKET_REVIEW_MODEL', 'EPIC_REVIEW_MODEL'):
             self.env.pop(name)
         result = self.run_codex('--workflow', 'osmani')
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         calls = self.calls()
-        pairs = list(zip(calls, self.kinds()))
-        claude = [(c[c.index('--model') + 1], k) for c, k in pairs if c[0] == '-p']
-        codex = [(c[c.index('-m') + 1], k) for c, k in pairs if c[0] == 'exec']
-        self.assertEqual(sorted(claude), [('claude-haiku-5-5', 'ticket review')] * 2 +
-                         [('claude-sonnet-5-5', 'epic review')])
-        self.assertEqual(sorted(codex), [('gpt-6-luna', 'implement')] * 2 + [('gpt-6-luna', 'launch plan'),
-                         ('gpt-6.2-sol', 'epic review')])
+        self.assertTrue(all(call[0] == 'exec' for call in calls))
+        self.assertCountEqual([(call[call.index('-m') + 1], kind) for call, kind in zip(calls, self.kinds())],
+                              [('gpt-6-luna', 'implement')] * 2 + [('gpt-6-luna', 'launch plan')] +
+                              [('gpt-6-luna', 'ticket review')] * 2 +
+                              [('gpt-6.1-sol', 'epic review'), ('gpt-6.2-sol', 'epic review')])
         state = self.state()
-        self.assertEqual((state['209']['backend'], state['209']['ticketReview']['backend']), ('codex', 'claude'))
+        self.assertEqual((state['209']['backend'], state['209']['ticketReview']['backend']), ('codex', 'codex'))
+        self.assertEqual(state['209']['ticketReview']['model'], 'gpt-6-luna')
         self.assertEqual(state['_meta']['backend'], 'codex')
-        for env in (json.loads(line) for line in (self.root / 'env.log').read_text().splitlines()):
-            if 'ANTHROPIC_API_KEY' in env:  # a Claude Code session: only the operator's login reaches it
-                self.assertIsNone(env['ANTHROPIC_API_KEY'])
 
     def test_claude_instructions_are_protected_when_claude_reviews(self):
-        self.env.pop('TICKET_REVIEW_MODEL')
+        self.env['TICKET_REVIEW_MODEL'] = 'haiku'  # Claude reviews tickets only when asked (ADR-0007)
         self.plan_osmani()
         before = self.git('rev-parse', 'HEAD')
         result = self.run_codex('--workflow', 'osmani', '--only', '209', mode='commit:CLAUDE.md')
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.git('rev-parse', 'HEAD'), before)
 
-    def test_every_epic_reviewer_reviews_the_repair_and_the_first_fail_stops(self):
+    def test_both_default_epic_reviewers_review_the_repair(self):
         self.env.pop('EPIC_REVIEW_MODEL')
         self.configure(verify=['test -f fixed.txt'], gate=['true'])
         result = self.run_codex()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertEqual(self.kinds().count('repair review'), 2)
         record = self.state()['_verify']['repairReview']
-        self.assertEqual((record['status'], record['models']), ('pass', ['claude-sonnet-5-5', 'gpt-6.2-sol']))
+        self.assertEqual((record['status'], record['models']), ('pass', ['gpt-6.1-sol', 'gpt-6.2-sol']))
         self.assertEqual({m: r['status'] for m, r in record['reviewers'].items()},
-                         {'claude-sonnet-5-5': 'pass', 'gpt-6.2-sol': 'pass'})
+                         {'gpt-6.1-sol': 'pass', 'gpt-6.2-sol': 'pass'})
         folder = self.root / '.scratch/run-tickets-commandcode/207/verify/repair-review'
-        self.assertTrue((folder / 'a-sonnet/final.txt').exists() and (folder / 'b-sol/final.txt').exists())
+        self.assertTrue((folder / 'a-gpt-6.1-sol/final.txt').exists() and (folder / 'b-sol/final.txt').exists())
 
     def test_a_failed_claude_repair_review_stops_before_sol(self):
-        self.env.pop('EPIC_REVIEW_MODEL')
+        self.env['EPIC_REVIEW_MODEL'] = 'sonnet,sol'
         self.env['REPAIR_FAIL'] = 'claude'
         self.configure(verify=['test -f fixed.txt'], gate=['true'])
         result = self.run_codex()

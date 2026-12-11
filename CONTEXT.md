@@ -59,7 +59,7 @@ _Avoid_: Final stages, post-ticket stages
 
 **Ticket review**:
 A read-only review of one ticket's diff by a different model family, before it integrates (osmani only). On
-codex it is Haiku on Claude Code by default; on claude it is, by default, Sonnet reviewing Haiku's work.
+codex it is Luna in a fresh session by default (same family as the implementer, see ADR-0007); on claude it is, by default, Sonnet reviewing Haiku's work.
 
 **Epic review**:
 The review of the whole epic diff by one or two reviewers, ending in SHIP or in fix tickets.

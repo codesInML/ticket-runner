@@ -12,7 +12,7 @@ if that does not fix it the ticket needs a human. A failed ticket holds back onl
 tickets that depend on it. Once every ticket has merged, the epic stages run in order,
 each skipped while its result still holds for the epic head (a new epic commit
 invalidates the stages after it):
-  epic review  one or two reviewers (default deepseek and glm) each read the whole epic
+  epic review  one or two reviewers each read the whole epic
                diff on their own and number their findings (D1, G1…) BLOCKING or DEFERRED.
                Two reviewers then cross-examine: each answers every one of the other's
                findings CONFIRMED or DISPUTED with evidence; a lone reviewer re-checks its
@@ -60,7 +60,7 @@ Codex (docs/adr/0006-*). The backends:
                CLAUDE.md, CLAUDE.local.md and .claude/ join the protected paths whenever a stage
                runs here; costs record tokens and time only.
   codex        Codex CLI on the operator's ChatGPT subscription, with an isolated CODEX_HOME.
-               The default. Its default reviewers run on Claude Code; costs record tokens and time only.
+               The default. Costs record tokens and time only.
 """
 
 from pathlib import Path
@@ -131,11 +131,11 @@ even tickets get the first model, odd tickets the second; a re-review keeps its 
 
 Model aliases (codex): luna (gpt-6-luna), sol (gpt-6.2-sol), terra (gpt-6.1-terra), plus the
 Claude aliases; full gpt-* and claude-* IDs also work (gpt-6.1-sol only by its full ID).
-Defaults: luna @ high implements and verifies; haiku @ high (on Claude Code) reviews tickets;
-sonnet (on Claude Code) and sol @ high review the epic, cross-examine each other, and both review
-a verify repair, sonnet first; terra @ high takes over a stuck ticket; luna @ low writes the
-launch plan. Login: codex login (ChatGPT subscription, never an API key), and claude auth login
-for the Claude reviewers.
+Defaults: luna @ high implements, reviews tickets (fresh session) and verifies;
+gpt-6.1-sol and gpt-6.2-sol @ high review the epic, cross-examine each other, and both review
+a verify repair, 6.1 first; terra @ high takes over a stuck ticket; luna @ low writes the
+launch plan. Run codex login with a ChatGPT subscription. Stages configured for Claude Code
+also require claude auth login.
 The runner uses .scratch/codex-home with a symlink to the operator's auth.json and its own
 config. Completed tool items count toward the turn cap; --resume continues the same thread
 with a fresh cap. Usage limits and signed-out logins stop every ticket; request failures
@@ -246,7 +246,7 @@ Env: BACKEND, COMMANDCODE_BIN, CLAUDE_BIN, CODEX_BIN, CODEX_HOME, WORKFLOW, IMPL
                    help="tickets implemented at once (default 3)")
     p.add_argument("--ticket-review-model", default=os.getenv("TICKET_REVIEW_MODEL"),
                    help="comma-separated models ticket reviews alternate over (osmani; default minimax,glm; sonnet on "
-                   "claude; haiku on codex)")
+                   "claude; luna on codex)")
     p.add_argument("--ticket-review-effort", default=os.getenv("TICKET_REVIEW_EFFORT"))
     p.add_argument("--ticket-review-max-turns", type=positive, default=os.getenv("TICKET_REVIEW_MAX_TURNS", "500"))
     p.add_argument("--skip-plan-check", action="store_true", help="run an osmani epic despite plan check refusals")
@@ -256,8 +256,9 @@ Env: BACKEND, COMMANDCODE_BIN, CLAUDE_BIN, CODEX_BIN, CODEX_HOME, WORKFLOW, IMPL
     p.add_argument("--verify-max-turns", type=positive, default=os.getenv("VERIFY_MAX_TURNS", "500"))
     p.add_argument("--no-verify", action="store_true", help="skip the verify stage")
     p.add_argument("--epic-review-model", default=os.getenv("EPIC_REVIEW_MODEL"),
-                   help="one or two comma-separated, different epic reviewers (default deepseek,glm; opus on "
-                   "claude; sonnet,sol on codex); two cross-examine each other's findings, one re-checks its own; "
+                   help="one or two comma-separated, different epic reviewers (default gpt-6.1-sol,gpt-6.2-sol on "
+                   "codex; deepseek,glm on commandcode; opus on claude); two cross-examine each other's "
+                   "findings, one re-checks its own; "
                    "each reviews a verify repair in turn")
     p.add_argument("--epic-review-effort", default=os.getenv("EPIC_REVIEW_EFFORT"))
     p.add_argument("--epic-review-max-turns", type=positive, default=os.getenv("EPIC_REVIEW_MAX_TURNS", "500"))

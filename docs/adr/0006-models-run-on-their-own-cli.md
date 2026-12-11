@@ -1,5 +1,8 @@
 # A stage's model chooses its CLI, and codex is the default backend
 
+> ADR-0007 changed the Codex ticket review default to `gpt-6-luna`. The current Codex epic review defaults
+> are `gpt-6.1-sol` and `gpt-6.2-sol`.
+
 A run still has one backend, saved with the epic: its own CLI and account, and the source of its default
 models. A stage whose model belongs to another CLI now runs on that CLI. A `claude-*` model, or the `sonnet`,
 `opus` and `haiku` aliases, runs on Claude Code on the operator's subscription. A `gpt-*` model, or the `luna`,
